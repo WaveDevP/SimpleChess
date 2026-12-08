@@ -71,6 +71,11 @@ const CLOCKS := [[0, 0, "Off"], [180, 2, "3+2"], [300, 0, "5+0"], [600, 0, "10+0
 var clock_idx := 0
 var clock_inc := 0
 var time_left := {1: 0.0, -1: 0.0}
+const SND_MOVE := preload("res://Sounds/Move.ogg")
+const SND_CAPTURE := preload("res://Sounds/Capture.ogg")
+const SND_CHECK := preload("res://Sounds/Check.ogg")
+var sound_on := true
+var player: AudioStreamPlayer
 var history: Array = []
 var start_fen := GameIO.STANDARD
 var replaying := false
@@ -657,6 +662,8 @@ func _finish_move(from: int, to: int, promo: int, slide: bool = true, remote: bo
 		return
 	var mover := state.turn
 	var before := state.clone()
+	var was_capture: bool = state.board[to] != ChessState.EMPTY \
+			or (absi(state.board[from]) == ChessState.PAWN and from % 8 != to % 8)
 	var san_text := state.san(from, to, promo)
 	var moved := state.make_move(from, to, promo)
 	if moved:
@@ -673,6 +680,13 @@ func _finish_move(from: int, to: int, promo: int, slide: bool = true, remote: bo
 		if _clock_on():
 			time_left[mover] += clock_inc
 		last_move = [from, to]
+		if not replaying:
+			var snd := SND_MOVE
+			if status in [ChessState.Status.CHECK, ChessState.Status.CHECKMATE]:
+				snd = SND_CHECK
+			elif was_capture:
+				snd = SND_CAPTURE
+			_play_sound(snd)
 	_clear_selection()
 	if replaying:
 		return
@@ -1110,6 +1124,16 @@ func _draw_game_over() -> void:
 		HORIZONTAL_ALIGNMENT_CENTER, banner.size.x, 20, Color.WHITE)
 
 
+func _play_sound(stream: AudioStream) -> void:
+	if not sound_on:
+		return
+	if player == null:
+		player = AudioStreamPlayer.new()
+		add_child(player)
+	player.stream = stream
+	player.play()
+
+
 func _notify(text: String) -> void:
 	notice = text
 	notice_until = Time.get_ticks_msec() + 3500
@@ -1146,6 +1170,7 @@ func _tool_items() -> Array:
 		{"id": "pgn", "label": "Copy PGN", "on": has_moves and not inspector},
 		{"id": "import", "label": "Import FEN / PGN", "on": plain},
 		{"id": "review", "label": "Review game", "on": plain and has_moves and not bot_thinking},
+		{"id": "sound", "label": "Sound: " + ("On" if sound_on else "Off"), "on": true},
 		{"id": "close", "label": "Close", "on": true},
 	]
 
@@ -1236,6 +1261,8 @@ func _tool_do(id: String) -> void:
 			_import_text(Net.ask("Paste a FEN or PGN"))
 		"review":
 			_start_review()
+		"sound":
+			sound_on = not sound_on
 	queue_redraw()
 
 
