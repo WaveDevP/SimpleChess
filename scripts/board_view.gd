@@ -1,5 +1,4 @@
 extends Control
-## Rendering and input only. All rules live in ChessState.
 
 const BOARD_ORIGIN := Vector2(40, 120)
 const CELL := 80.0
@@ -15,7 +14,6 @@ const COLS := {6: 0, 5: 1, 3: 2, 2: 3, 4: 4, 1: 5}
 
 
 
-# Piece silhouettes in unit-cell coordinates. "p" = polygon, "c" = circle [x, y, r].
 const SHAPES := {
 	ChessState.PAWN: [
 		{"c": [0.5, 0.32, 0.13]},
@@ -58,10 +56,9 @@ var state := ChessState.new()
 var selected := -1
 var legal: Array = []
 var last_move: Array = []
-var pending_promo := {}  # {from, to} while waiting for a promotion choice
+var pending_promo := {}  
 var status := ChessState.Status.PLAYING
 var font: Font
-# Menu entries: label and bot depth (-1 = two human players, 0 = random bot).
 const MENU := [
 	{"label": "Two players (hotseat)", "depth": -1},
 	{"label": "Vs bot - Easy", "depth": 0},
@@ -70,27 +67,27 @@ const MENU := [
 	{"label": "Sandbox (move freely)", "depth": -1, "sandbox": true},
 	{"label": "Play online", "depth": -1, "online": true},
 ]
-var online := false  # playing a networked game; the host is White, the joiner Black
+var online := false  
 var my_color := ChessState.WHITE
-var flipped := false  # board drawn from Black's side
-var lobby := ""  # "", "choose", "host" or "join" while setting up an online game
+var flipped := false  
+var lobby := "" 
 var join_code := ""
 var lobby_msg := ""
 var net_status := ""
 var opponent_left := false
-var show_hint := false  # setting: show the best next move; toggle with H or on the menu
+var show_hint := false
 var in_menu := true
-var bot_depth := -1  # -1 = no bot; the bot plays black
+var bot_depth := -1  
 var bot_thinking := false
-var inspector := false  # sandbox "paused" state: free editing, no hints
+var inspector := false 
 var sandbox := false
-var place_piece := 0  # sandbox: piece chosen from the palette (0 = none)
+var place_piece := 0  
 var suggestions: Array = []
 const SLIDE_TIME := 0.18
 const MARK_COLOR := Color(0.9, 0.2, 0.2, 0.55)
 const ARROW_COLOR := Color(1.0, 0.65, 0.1, 0.8)
 var marks: Array = []
-var arrows: Array = []  # each [from, to]
+var arrows: Array = [] 
 var ann_from := -1
 var ann_to := -1
 var drag_from := -1
@@ -100,8 +97,8 @@ var drag_pos := Vector2.ZERO
 var slide_from := -1
 var slide_to := -1
 var slide_start := 0
-var win_score := 0.0  # sandbox win bar: engine eval in pawns from white's view
-var hint_gen := 0  # bumped whenever the position changes so late engine replies are dropped
+var win_score := 0.0  
+var hint_gen := 0  
 
 
 func _draw_palette() -> void:
@@ -141,7 +138,6 @@ func _maybe_bot_move() -> void:
 		return
 	bot_thinking = true
 	queue_redraw()
-	# Wait a couple of frames so the "thinking" state is drawn before the search blocks.
 	await get_tree().create_timer(0.35).timeout
 	if not bot_thinking or in_menu:
 		return
@@ -330,7 +326,6 @@ func _finish_annotation(event: InputEventMouseButton) -> void:
 	queue_redraw()
 
 
-# Planner arrows must be legal, played in order on a copy of the board; either side may move next.
 func _planned_state(upto: int) -> ChessState:
 	var s := state.clone()
 	for i in upto:
@@ -362,7 +357,6 @@ func _draw_annotation_arrow(from: int, to: int, color: Color) -> void:
 	var d := Vector2(to % 8 - from % 8, to / 8 - from / 8) * (-1.0 if flipped else 1.0)
 	var points: Array[Vector2] = [a]
 	if absf(d.x * d.y) == 2.0:
-		# Knight jump: travel along the long axis first, then turn.
 		points.append(a + (Vector2(d.x, 0) if absf(d.x) > absf(d.y) else Vector2(0, d.y)) * CELL)
 	points.append(b)
 	var head := CELL * 0.35
@@ -462,7 +456,6 @@ func _palette_rect(i: int) -> Rect2:
 	return Rect2(Vector2(40 + i * 36, 80), Vector2(34, 34))
 
 
-# Palette index 0..5 = white pawn..king, 6..11 = black pawn..king.
 func _palette_piece(i: int) -> int:
 	return (i % 6 + 1) * (1 if i < 6 else -1)
 
@@ -502,7 +495,6 @@ func _inspector_click(event: InputEventMouseButton) -> void:
 	queue_redraw()
 
 
-# Free edits can break rules, so drop stale castling/en passant state and recompute the analysis.
 func _inspector_changed() -> void:
 	state.ep_square = -1
 	var white_ok: bool = state.board[60] == ChessState.KING
@@ -516,7 +508,6 @@ func _inspector_changed() -> void:
 	queue_redraw()
 
 
-# Best move is only computed when the hint setting is on, and never while editing in the sandbox.
 func _refresh_hint() -> void:
 	suggestions = []
 	win_score = 0.0

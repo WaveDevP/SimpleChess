@@ -1,13 +1,11 @@
 class_name ChessAI
 extends RefCounted
-## Simple alpha-beta bot built on ChessState. depth 0 = random legal move.
 
 const VALUES := {1: 100, 2: 320, 3: 330, 4: 500, 5: 900, 6: 0}
 const MATE := 100000
 
 
 static func choose_move(state: ChessState, depth: int) -> Dictionary:
-	# Stockfish skill/time per bot level: Easy 0 (~weak), Normal 8, Hard 18.
 	var skills := {0: [0, 50], 2: [8, 300], 3: [18, 800]}
 	if skills.has(depth):
 		var r: Array = await UciEngine.analyse(state, skills[depth][1], 1, skills[depth][0])
@@ -32,7 +30,6 @@ static func choose_move(state: ChessState, depth: int) -> Dictionary:
 	return best[randi() % best.size()]
 
 
-## Returns up to `count` entries {move, score} sorted best first (score in pawns, side to move's view).
 static func rank_moves(state: ChessState, depth: int, count: int) -> Array:
 	var eng: Array = await UciEngine.analyse(state, 400, count)
 	if not eng.is_empty():
@@ -64,7 +61,6 @@ static func _search(s: ChessState, depth: int, alpha: float, beta: float, ply: i
 	return alpha
 
 
-# Score from the point of view of the side to move.
 static func _evaluate(s: ChessState) -> float:
 	var total := 0.0
 	for i in 64:
@@ -75,7 +71,6 @@ static func _evaluate(s: ChessState) -> float:
 		var v: float = VALUES[absi(p)]
 		var r := i / 8
 		var c := i % 8
-		# Small bonus for central squares; pawns for advancement.
 		v += (3.5 - absf(c - 3.5)) * 4.0 + (3.5 - absf(r - 3.5)) * 4.0 if absi(p) in [2, 3, 5] else 0.0
 		if absi(p) == ChessState.PAWN:
 			v += (6 - r if color == ChessState.WHITE else r - 1) * 5.0

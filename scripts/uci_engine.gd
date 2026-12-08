@@ -1,6 +1,5 @@
 class_name UciEngine
 extends RefCounted
-## Thin blocking UCI wrapper around an external engine (e.g. Stockfish).
 
 const SEARCH_DIRS := ["D:/Downloads/stockfish", "res://engine"]
 
@@ -66,7 +65,6 @@ static func _send(cmd: String) -> void:
 	(_pipes["stdio"] as FileAccess).store_line(cmd)
 
 
-# Reads lines until one starts with `token`; returns all lines read (empty on timeout/death).
 static func _read_until(token: String, timeout_ms: int) -> Array:
 	var lines: Array = []
 	var deadline := Time.get_ticks_msec() + timeout_ms
@@ -115,7 +113,6 @@ static func to_fen(s: ChessState) -> String:
 		cast if cast != "" else "-", ep, s.halfmove_clock, s.fullmove]
 
 
-# Sandbox edits can create positions the engine mishandles; only send sane ones.
 static func _is_sane(s: ChessState) -> bool:
 	var kings := [0, 0]
 	for i in 64:
@@ -131,8 +128,6 @@ static func _parse_square(t: String) -> int:
 	return (8 - int(t[1])) * 8 + (t.unicode_at(0) - 97)
 
 
-## Returns up to `count` {move, score} (score in pawns, mover's view), best first.
-## Empty array if the engine is unavailable or the position is unsuitable.
 static func analyse(s: ChessState, movetime_ms: int, count: int, skill: int = 20) -> Array:
 	if not _is_sane(s):
 		return []
@@ -164,7 +159,6 @@ static func _search_native(s: ChessState, movetime_ms: int, count: int, skill: i
 	return lines
 
 
-# Browser engine: Stockfish.js runs in a Web Worker and is polled each frame so the page never blocks.
 static func _search_web(s: ChessState, movetime_ms: int, count: int, skill: int) -> Array:
 	while _web_busy:
 		await _frame()

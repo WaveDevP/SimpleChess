@@ -1,7 +1,5 @@
 class_name Net
 extends RefCounted
-## Online play through PeerJS (WebRTC) in the browser build: no game server is needed.
-## Requires peerjs to be loaded by the page (see html/head_include in export_presets.cfg).
 
 const CODE_CHARS := "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 const PREFIX := "gdchess-"
@@ -54,7 +52,6 @@ static func join(code: String) -> void:
 	JavaScriptBridge.eval(_SETUP % ["null", JSON.stringify(PREFIX + code)])
 
 
-# One of: waiting, connecting, connected, closed, error, idle.
 static func status() -> String:
 	if not OS.has_feature("web"):
 		return "idle"

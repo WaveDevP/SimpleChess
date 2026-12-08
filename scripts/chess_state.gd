@@ -1,8 +1,5 @@
 class_name ChessState
 extends RefCounted
-## Pure chess rules. No rendering or Node dependencies.
-## Squares are indices 0..63 (row * 8 + col); row 0 is rank 8 (black's back rank).
-## Pieces: positive = white, negative = black.
 
 const EMPTY := 0
 const PAWN := 1
@@ -24,9 +21,9 @@ const ORTHO_STEPS := [[-1, 0], [1, 0], [0, -1], [0, 1]]
 
 var board: Array = []
 var turn: int = WHITE
-# Castling rights: [white king side, white queen side, black king side, black queen side]
+
 var castling: Array = [true, true, true, true]
-var ep_square: int = -1  # square a pawn may capture onto en passant
+var ep_square: int = -1  
 var halfmove_clock: int = 0
 var fullmove: int = 1
 
@@ -79,7 +76,6 @@ func find_king(color: int) -> int:
 func is_attacked(sq: int, by_color: int) -> bool:
 	var r := sq / 8
 	var c := sq % 8
-	# A white pawn attacks upward (row-1), so it sits at row+1 relative to its target.
 	var pr := r + by_color
 	for dc in [-1, 1]:
 		var pc: int = c + dc
@@ -121,8 +117,6 @@ func in_check(color: int) -> bool:
 	return k >= 0 and is_attacked(k, -color)
 
 
-## Moves are Dictionaries: {from, to, promo (piece type or 0), kind}
-## kind: "normal", "double", "ep", "castle_k", "castle_q"
 func _pseudo_moves(from: int) -> Array:
 	var moves: Array = []
 	var piece: int = board[from]
@@ -256,7 +250,7 @@ func _apply_unchecked(m: Dictionary) -> void:
 
 	match m["kind"]:
 		"ep":
-			board[to + 8 * color] = EMPTY  # captured pawn sits behind the target square
+			board[to + 8 * color] = EMPTY   
 			captured = PAWN
 		"castle_k":
 			board[to - 1] = board[to + 1]
@@ -294,7 +288,7 @@ func _apply_unchecked(m: Dictionary) -> void:
 	turn = -turn
 
 
-## Applies a move only if legal. Returns true on success.
+
 func make_move(from: int, to: int, promo: int = 0) -> bool:
 	for m in legal_moves_from(from):
 		if m["to"] == to and m["promo"] == promo:
