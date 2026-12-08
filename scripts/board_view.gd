@@ -72,6 +72,23 @@ var clock_idx := 0
 var clock_inc := 0
 var time_left := {1: 0.0, -1: 0.0}
 var history: Array = []
+var start_fen := GameIO.STANDARD
+var replaying := false
+var tools_open := false
+var notice := ""
+var notice_until := 0
+var reviewing := false
+var review_busy := false
+var review_cancel := false
+var review_progress := 0
+var review_pos: Array = []
+var review_eval: Array = []
+var review_cls: Array = []
+var review_sum := {}
+var review_idx := 0
+var review_live: ChessState
+var review_live_status := 0
+var review_live_last: Array = []
 var invite_copied := false
 var online := false  
 var my_color := ChessState.WHITE
@@ -213,6 +230,15 @@ func _gui_input(event: InputEvent) -> void:
 	if in_menu and event is InputEventMouseMotion:
 		queue_redraw()
 		return
+	if not in_menu and (tools_open or reviewing or review_busy):
+		_overlay_input(event)
+		return
+	if not in_menu and event is InputEventMouseButton and event.pressed \
+			and event.button_index == MOUSE_BUTTON_LEFT and _tools_btn_rect().has_point(event.position):
+		tools_open = true
+		_clear_selection()
+		queue_redraw()
+		return
 	if drag_from >= 0 and not in_menu:
 		if event is InputEventMouseMotion:
 			drag_pos = event.position
@@ -246,15 +272,9 @@ func _gui_input(event: InputEvent) -> void:
 		return
 	if event is InputEventKey and event.pressed and not in_menu:
 		if event.keycode == KEY_R:
-			if online:
-				Net.send({"t": "restart"})
-			_restart()
+			_restart_command()
 		elif event.keycode == KEY_M:
-			_leave_online()
-			bot_thinking = false
-			inspector = false
-			in_menu = true
-			queue_redraw()
+			_go_menu()
 		elif event.keycode == KEY_U or event.keycode == KEY_BACKSPACE:
 			_undo()
 		elif event.keycode == KEY_I and sandbox:
@@ -287,6 +307,9 @@ func _gui_input(event: InputEvent) -> void:
 		if _menu_rect(MENU.size() + 1).has_point(pos):
 			clock_idx = (clock_idx + 1) % CLOCKS.size()
 			queue_redraw()
+			return
+		if _menu_rect(MENU.size() + 2).has_point(pos):
+			_load_saved()
 			return
 		for i in MENU.size():
 			if _menu_rect(i).has_point(pos):
@@ -454,7 +477,8 @@ func _start_slide(from: int, to: int) -> void:
 func _process(delta: float) -> void:
 	if online or lobby == "host" or lobby == "join":
 		_poll_net()
-	if not in_menu and not inspector and _clock_on() and not history.is_empty() and not _game_over():
+	if not in_menu and not inspector and _clock_on() and not history.is_empty() and not _game_over() \
+			and not reviewing and not review_busy:
 		time_left[state.turn] -= delta
 		if time_left[state.turn] <= 0.0:
 			time_left[state.turn] = 0.0
@@ -463,8 +487,11 @@ func _process(delta: float) -> void:
 			pending_promo = {}
 			_clear_selection()
 		queue_redraw()
+	if notice != "" and Time.get_ticks_msec() > notice_until:
+		notice = ""
+		queue_redraw()
 	if slide_to < 0:
-		if not online and lobby == "" and not _clock_on():
+		if not online and lobby == "" and not _clock_on() and notice == "":
 			set_process(false)
 		return
 	if (Time.get_ticks_msec() - slide_start) / 1000.0 >= SLIDE_TIME:
@@ -482,6 +509,7 @@ func _set_inspector(on: bool) -> void:
 		history = []
 		_inspector_changed()
 	else:
+		start_fen = UciEngine.to_fen(state)
 		status = state.get_status()
 		_refresh_hint()
 		_maybe_bot_move()
@@ -640,11 +668,14 @@ func _finish_move(from: int, to: int, promo: int, slide: bool = true, remote: bo
 			san_text += "#"
 		elif status == ChessState.Status.CHECK:
 			san_text += "+"
-		history.append({"state": before, "last": last_move.duplicate(), "san": san_text, "time": time_left.duplicate()})
+		history.append({"state": before, "last": last_move.duplicate(), "san": san_text, "time": time_left.duplicate(),
+			"from": from, "to": to, "promo": promo})
 		if _clock_on():
 			time_left[mover] += clock_inc
 		last_move = [from, to]
 	_clear_selection()
+	if replaying:
+		return
 	_refresh_hint()
 	if moved and slide:
 		_start_slide(from, to)
@@ -690,6 +721,7 @@ func _move_list_text() -> String:
 func _restart() -> void:
 	bot_thinking = false
 	state.reset()
+	start_fen = GameIO.STANDARD
 	status = ChessState.Status.PLAYING
 	last_move = []
 	history = []
@@ -793,6 +825,19 @@ func _lobby_click(pos: Vector2) -> void:
 		invite_copied = true
 		queue_redraw()
 		return
+	if lobby == "join" and Net.available() and OS.has_feature("web") and Rect2(160, 330, 400, 110).has_point(pos):
+		var typed := Net.ask("Enter the 5-character room code").strip_edges().to_upper()
+		var clean := ""
+		for ch in typed:
+			if Net.CODE_CHARS.contains(ch):
+				clean += ch
+		join_code = clean.left(5)
+		if join_code.length() == 5:
+			lobby_msg = "Connecting..."
+			Net.join(join_code)
+			set_process(true)
+		queue_redraw()
+		return
 	if lobby != "choose" or not Net.available():
 		return
 	if _menu_rect(0).has_point(pos):
@@ -857,7 +902,7 @@ func _draw_lobby() -> void:
 			draw_string(font, Vector2(0, 340), "Enter the room code", HORIZONTAL_ALIGNMENT_CENTER, size.x, 24, grey)
 			var shown := join_code + ("_" if join_code.length() < 5 else "")
 			draw_string(font, Vector2(0, 420), shown, HORIZONTAL_ALIGNMENT_CENTER, size.x, 72, Color(1, 0.85, 0.3))
-			draw_string(font, Vector2(0, 470), "Type it, then press Enter.", HORIZONTAL_ALIGNMENT_CENTER,
+			draw_string(font, Vector2(0, 470), "Tap the code to type it, or press Enter.", HORIZONTAL_ALIGNMENT_CENTER,
 				size.x, 20, grey)
 	if lobby_msg != "":
 		draw_string(font, Vector2(0, 560 if lobby != "choose" else 450), lobby_msg, HORIZONTAL_ALIGNMENT_CENTER,
@@ -878,8 +923,11 @@ func _draw_menu() -> void:
 		Color("2d4a66"), Color("3a5f7f"), 24)
 	_draw_button(_menu_rect(MENU.size() + 1), "Clock: " + CLOCKS[clock_idx][2], Color("2d4a66"),
 		Color("3a5f7f"), 24)
+	_draw_button(_menu_rect(MENU.size() + 2), "Load saved game", Color("2d4a66") if GameIO.has_save() else Color("3a3a40"),
+		Color("3a5f7f") if GameIO.has_save() else Color("3a3a40"), 24)
 	draw_string(font, Vector2(0, 790), "Against the bot you play White. Clock is not used in sandbox.",
 		HORIZONTAL_ALIGNMENT_CENTER, size.x, 18, Color(0.7, 0.7, 0.7))
+	_draw_notice()
 
 
 func _draw() -> void:
@@ -929,6 +977,10 @@ func _draw() -> void:
 			draw_circle(center, CELL * 0.13, Color(0.1, 0.5, 0.2, 0.7))
 	if not suggestions.is_empty():
 		_draw_suggestions()
+	if reviewing and review_idx < review_pos.size() - 1:
+		var bm: Dictionary = review_eval[review_idx]["move"]
+		if not bm.is_empty():
+			_draw_annotation_arrow(bm["from"], bm["to"], Color(0.2, 0.8, 0.3, 0.8))
 	for a in arrows:
 		_draw_annotation_arrow(a[0], a[1], ARROW_COLOR)
 	if ann_from >= 0 and ann_to >= 0 and ann_to != ann_from and _is_plannable(ann_from, ann_to):
@@ -947,6 +999,16 @@ func _draw() -> void:
 	if not pending_promo.is_empty():
 		_draw_promotion()
 	_draw_game_over()
+	_draw_captured()
+	if reviewing:
+		_draw_review_controls()
+	elif not review_busy:
+		_draw_button(_tools_btn_rect(), "Tools", Color("2d4a66"), Color("3a5f7f"), 18)
+	_draw_notice()
+	if tools_open:
+		_draw_tools()
+	if review_busy:
+		_draw_review_progress()
 
 
 func _draw_header() -> void:
@@ -971,10 +1033,13 @@ func _draw_header() -> void:
 		ChessState.Status.TIMEOUT:
 			text = "Time out! %s wins" % ("Black" if state.turn == ChessState.WHITE else "White")
 			color = Color(1, 0.85, 0.3)
+	if reviewing:
+		text = _review_title()
+		color = Color(0.6, 0.85, 1.0)
 	var disc := PIECE_WHITE if state.turn == ChessState.WHITE else PIECE_BLACK
 	draw_circle(Vector2(64, 62), 16, disc)
 	draw_arc(Vector2(64, 62), 16, 0, TAU, 32, Color(0.7, 0.7, 0.7), 2.0)
-	draw_string(font, Vector2(94, 72), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 28, color)
+	draw_string(font, Vector2(94, 72), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 24 if reviewing else 28, color)
 	if online:
 		var info := "You are %s" % ("White" if my_color == ChessState.WHITE else "Black")
 		if opponent_left:
@@ -994,8 +1059,13 @@ func _draw_header() -> void:
 			var label := ("White " if c == ChessState.WHITE else "Black ") + _fmt_time(time_left[c])
 			var align := HORIZONTAL_ALIGNMENT_LEFT if c == ChessState.WHITE else HORIZONTAL_ALIGNMENT_RIGHT
 			draw_string(font, Vector2(40, 108), label, align, 640, 20, col)
-	draw_string(font, Vector2(40, 786), _move_list_text(), HORIZONTAL_ALIGNMENT_LEFT, 640, 15, Color(0.85, 0.85, 0.85))
-	draw_string(font, Vector2(40, 808), 	"Move: click or drag.  Right-click = mark, right-drag = arrow.  R restart, M menu, U undo, H hint, I play/pause.",
+	if reviewing:
+		draw_string(font, Vector2(40, 806), _review_summary(), HORIZONTAL_ALIGNMENT_LEFT, 640, 14, Color(0.85, 0.85, 0.85))
+		draw_string(font, Vector2(40, 820), "Left/Right arrows or buttons: step.  Green arrow = best move.  Esc: exit review.",
+			HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.7, 0.7, 0.7))
+		return
+	draw_string(font, Vector2(40, 806), _move_list_text(), HORIZONTAL_ALIGNMENT_LEFT, 640, 15, Color(0.85, 0.85, 0.85))
+	draw_string(font, Vector2(40, 820), "Click or drag to move.  Tools button: undo, save, FEN/PGN, review.  R restart, M menu.",
 			HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.7, 0.7, 0.7))
 
 
@@ -1025,7 +1095,7 @@ func _draw_promotion() -> void:
 
 
 func _draw_game_over() -> void:
-	if status in [ChessState.Status.PLAYING, ChessState.Status.CHECK]:
+	if reviewing or status in [ChessState.Status.PLAYING, ChessState.Status.CHECK]:
 		return
 	var banner := Rect2(BOARD_ORIGIN + Vector2(0, CELL * 3.3), Vector2(CELL * 8, CELL * 1.4))
 	draw_rect(banner, Color(0, 0, 0, 0.7))
@@ -1038,3 +1108,353 @@ func _draw_game_over() -> void:
 		HORIZONTAL_ALIGNMENT_CENTER, banner.size.x, 40, Color(1, 0.85, 0.3))
 	draw_string(font, banner.position + Vector2(0, 92), "Press R for a new game",
 		HORIZONTAL_ALIGNMENT_CENTER, banner.size.x, 20, Color.WHITE)
+
+
+func _notify(text: String) -> void:
+	notice = text
+	notice_until = Time.get_ticks_msec() + 3500
+	set_process(true)
+	queue_redraw()
+
+
+func _draw_notice() -> void:
+	if notice == "":
+		return
+	var r := Rect2(Vector2(40, 8), Vector2(540, 32))
+	draw_rect(r, Color(0.1, 0.1, 0.12, 0.92))
+	draw_rect(r, Color(1, 0.85, 0.3), false, 2.0)
+	draw_string(font, r.position + Vector2(0, 22), notice, HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 17, Color.WHITE)
+
+
+func _tools_btn_rect() -> Rect2:
+	return Rect2(Vector2(600, 8), Vector2(80, 34))
+
+
+func _tool_rect(i: int) -> Rect2:
+	return Rect2(Vector2(160, 130 + i * 56), Vector2(400, 46))
+
+
+func _tool_items() -> Array:
+	var plain := not online and not inspector
+	var has_moves := not history.is_empty()
+	return [
+		{"id": "undo", "label": "Undo move", "on": plain and has_moves and not bot_thinking},
+		{"id": "restart", "label": "Restart game", "on": not inspector},
+		{"id": "menu", "label": "Main menu", "on": true},
+		{"id": "save", "label": "Save game", "on": plain},
+		{"id": "fen", "label": "Copy FEN", "on": true},
+		{"id": "pgn", "label": "Copy PGN", "on": has_moves and not inspector},
+		{"id": "import", "label": "Import FEN / PGN", "on": plain},
+		{"id": "review", "label": "Review game", "on": plain and has_moves and not bot_thinking},
+		{"id": "close", "label": "Close", "on": true},
+	]
+
+
+func _draw_tools() -> void:
+	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.7))
+	draw_string(font, Vector2(0, 100), "Tools", HORIZONTAL_ALIGNMENT_CENTER, size.x, 32, Color.WHITE)
+	var items := _tool_items()
+	for i in items.size():
+		var on: bool = items[i]["on"]
+		_draw_button(_tool_rect(i), items[i]["label"], Color("2d4a66") if on else Color("3a3a40"),
+			Color("3a5f7f") if on else Color("3a3a40"), 22)
+
+
+func _overlay_input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion:
+		queue_redraw()
+		return
+	if review_busy:
+		if (event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE) \
+				or (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT):
+			review_cancel = true
+		return
+	if reviewing:
+		if event is InputEventKey and event.pressed:
+			if event.keycode == KEY_LEFT:
+				_review_show(review_idx - 1)
+			elif event.keycode == KEY_RIGHT:
+				_review_show(review_idx + 1)
+			elif event.keycode == KEY_ESCAPE:
+				_review_exit()
+		elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			var pos: Vector2 = event.position
+			if _review_rect(0).has_point(pos):
+				_review_show(review_idx - 1)
+			elif _review_rect(1).has_point(pos):
+				_review_show(review_idx + 1)
+			elif _review_rect(2).has_point(pos):
+				_review_exit()
+		return
+	if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+		tools_open = false
+		queue_redraw()
+	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		var items := _tool_items()
+		for i in items.size():
+			if _tool_rect(i).has_point(event.position):
+				if items[i]["on"]:
+					tools_open = false
+					_tool_do(items[i]["id"])
+				return
+		tools_open = false
+		queue_redraw()
+
+
+func _restart_command() -> void:
+	if online:
+		Net.send({"t": "restart"})
+	_restart()
+
+
+func _go_menu() -> void:
+	_leave_online()
+	bot_thinking = false
+	inspector = false
+	tools_open = false
+	in_menu = true
+	queue_redraw()
+
+
+func _tool_do(id: String) -> void:
+	match id:
+		"undo":
+			_undo()
+		"restart":
+			_restart_command()
+		"menu":
+			_go_menu()
+		"save":
+			_save_game()
+		"fen":
+			Net.copy_text(UciEngine.to_fen(state))
+			_notify("FEN copied")
+		"pgn":
+			Net.copy_text(_current_pgn())
+			_notify("PGN copied")
+		"import":
+			_import_text(Net.ask("Paste a FEN or PGN"))
+		"review":
+			_start_review()
+	queue_redraw()
+
+
+func _current_pgn() -> String:
+	var sans: Array = []
+	for h in history:
+		sans.append(h["san"])
+	var black := "Bot" if bot_depth >= 0 else "Black"
+	return GameIO.to_pgn(start_fen, sans, GameIO.result_text(status, state.turn), "White", black)
+
+
+func _history_moves() -> Array:
+	var moves: Array = []
+	for h in history:
+		moves.append([h["from"], h["to"], h["promo"]])
+	return moves
+
+
+func _save_game() -> void:
+	var ok := GameIO.write_save({"fen": start_fen, "moves": _history_moves(), "bot": bot_depth})
+	_notify("Game saved" if ok else "Could not save")
+
+
+func _load_saved() -> void:
+	var data := GameIO.read_save()
+	if data.is_empty():
+		_notify("No saved game found")
+		return
+	var moves: Array = []
+	for m in data.get("moves", []):
+		moves.append({"from": int(m[0]), "to": int(m[1]), "promo": int(m[2])})
+	if not _load_game(str(data.get("fen", GameIO.STANDARD)), moves, int(data.get("bot", -1))):
+		_notify("Saved game is damaged")
+
+
+func _import_text(text: String) -> void:
+	if text.strip_edges() == "":
+		return
+	var parsed := GameIO.parse(text)
+	if parsed.has("error"):
+		_notify(parsed["error"])
+		return
+	if _load_game(parsed["fen"], parsed["moves"], -1):
+		_notify("Imported %d moves" % parsed["moves"].size())
+
+
+func _load_game(fen: String, moves: Array, depth: int) -> bool:
+	var s := ChessState.from_fen(fen)
+	if s == null:
+		return false
+	_leave_online()
+	sandbox = false
+	inspector = false
+	bot_depth = depth
+	in_menu = false
+	_restart()
+	state = s
+	start_fen = fen
+	status = state.get_status()
+	time_left = {1: 0.0, -1: 0.0}
+	clock_inc = 0
+	replaying = true
+	for m in moves:
+		_finish_move(m["from"], m["to"], m["promo"], false)
+	replaying = false
+	_refresh_hint()
+	_maybe_bot_move()
+	queue_redraw()
+	return true
+
+
+func _draw_captured() -> void:
+	var counts := {1: 8, 2: 2, 3: 2, 4: 2, 5: 1}
+	var values := {1: 1, 2: 3, 3: 3, 4: 5, 5: 9}
+	var have := {1: {1: 0, 2: 0, 3: 0, 4: 0, 5: 0}, -1: {1: 0, 2: 0, 3: 0, 4: 0, 5: 0}}
+	var material := 0
+	for p in state.board:
+		var t := absi(p)
+		if t != 0 and t != ChessState.KING:
+			have[signi(p)][t] += 1
+			material += values[t] * signi(p)
+	for side in [1, -1]:
+		var x := 40.0 if side == 1 else 380.0
+		for t in [5, 4, 3, 2, 1]:
+			var missing: int = maxi(counts[t] - have[-side][t], 0)
+			for k in missing:
+				_draw_piece(t, -side, Rect2(Vector2(x, 762), Vector2(28, 28)))
+				x += 14.0
+			if missing > 0:
+				x += 6.0
+		if material * side > 0:
+			draw_string(font, Vector2(x + 4, 782), "+%d" % absi(material), HORIZONTAL_ALIGNMENT_LEFT, -1, 16,
+				Color(0.85, 0.85, 0.85))
+
+
+func _review_rect(i: int) -> Rect2:
+	var xs := [40.0, 100.0, 160.0]
+	return Rect2(Vector2(xs[i], 8), Vector2(52 if i < 2 else 80, 34))
+
+
+func _draw_review_controls() -> void:
+	_draw_button(_review_rect(0), "<", Color("2d4a66"), Color("3a5f7f"), 20)
+	_draw_button(_review_rect(1), ">", Color("2d4a66"), Color("3a5f7f"), 20)
+	_draw_button(_review_rect(2), "Exit", Color("5a3a3a"), Color("7a4a4a"), 18)
+
+
+func _draw_review_progress() -> void:
+	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.7))
+	draw_string(font, Vector2(0, 380), "Analysing game...", HORIZONTAL_ALIGNMENT_CENTER, size.x, 32, Color.WHITE)
+	draw_string(font, Vector2(0, 430), "Position %d of %d" % [review_progress + 1, history.size() + 1],
+		HORIZONTAL_ALIGNMENT_CENTER, size.x, 22, Color(0.8, 0.8, 0.8))
+	draw_string(font, Vector2(0, 480), "Tap or press Esc to cancel", HORIZONTAL_ALIGNMENT_CENTER, size.x, 18,
+		Color(0.7, 0.7, 0.7))
+
+
+func _review_eval_position(s: ChessState) -> Dictionary:
+	if s.all_legal_moves().is_empty():
+		return {"score": -20.0 if s.in_check(s.turn) else 0.0, "move": {}, "best": ""}
+	var r: Array = await UciEngine.analyse(s, 150, 1)
+	if r.is_empty():
+		r = await ChessAI.rank_moves(s, 2, 1)
+	if r.is_empty():
+		return {"score": 0.0, "move": {}, "best": ""}
+	var m: Dictionary = r[0]["move"]
+	return {"score": clampf(float(r[0]["score"]), -20.0, 20.0), "move": m, "best": s.san(m["from"], m["to"], m["promo"])}
+
+
+static func _win_prob(score: float) -> float:
+	return 1.0 / (1.0 + exp(-score * 0.6))
+
+
+func _classify(loss: float) -> String:
+	if loss >= 0.3:
+		return "Blunder"
+	if loss >= 0.18:
+		return "Mistake"
+	if loss >= 0.08:
+		return "Inaccuracy"
+	return ""
+
+
+func _start_review() -> void:
+	if history.is_empty() or review_busy or bot_thinking:
+		return
+	review_busy = true
+	review_cancel = false
+	var pos: Array = []
+	for h in history:
+		pos.append(h["state"])
+	pos.append(state.clone())
+	var evals: Array = []
+	for i in pos.size():
+		review_progress = i
+		queue_redraw()
+		var e: Dictionary = await _review_eval_position(pos[i])
+		if review_cancel or in_menu:
+			review_busy = false
+			queue_redraw()
+			return
+		evals.append(e)
+	review_cls = []
+	review_sum = {1: [0, 0, 0], -1: [0, 0, 0]}
+	for i in pos.size() - 1:
+		var mover: int = pos[i].turn
+		var loss: float = _win_prob(evals[i]["score"]) - _win_prob(-evals[i + 1]["score"])
+		var cls := _classify(loss)
+		review_cls.append(cls)
+		if cls != "":
+			review_sum[mover][["Inaccuracy", "Mistake", "Blunder"].find(cls)] += 1
+	review_pos = pos
+	review_eval = evals
+	review_live = state
+	review_live_status = status
+	review_live_last = last_move.duplicate()
+	review_busy = false
+	reviewing = true
+	pending_promo = {}
+	_clear_selection()
+	_review_show(0)
+
+
+func _review_show(i: int) -> void:
+	review_idx = clampi(i, 0, review_pos.size() - 1)
+	state = review_pos[review_idx].clone()
+	if review_idx == 0:
+		last_move = []
+	else:
+		last_move = [history[review_idx - 1]["from"], history[review_idx - 1]["to"]]
+	status = state.get_status()
+	slide_to = -1
+	queue_redraw()
+
+
+func _review_exit() -> void:
+	reviewing = false
+	state = review_live
+	status = review_live_status
+	last_move = review_live_last
+	review_pos = []
+	review_eval = []
+	queue_redraw()
+	_maybe_bot_move()
+
+
+func _review_title() -> String:
+	if review_idx == 0:
+		return "Review - start position"
+	var h: Dictionary = history[review_idx - 1]
+	var n := (review_idx - 1) / 2 + 1
+	var label := "%d%s %s" % [n, "." if review_idx % 2 == 1 else "...", h["san"]]
+	var cls: String = review_cls[review_idx - 1]
+	if cls != "":
+		label += " - " + cls
+	if cls != "" and not review_eval[review_idx - 1]["best"].is_empty():
+		label += " (best " + review_eval[review_idx - 1]["best"] + ")"
+	return label
+
+
+func _review_summary() -> String:
+	var w: Array = review_sum[1]
+	var b: Array = review_sum[-1]
+	return "White: %d inaccuracies, %d mistakes, %d blunders   Black: %d, %d, %d" % [w[0], w[1], w[2], b[0], b[1], b[2]]

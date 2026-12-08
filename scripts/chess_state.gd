@@ -293,23 +293,9 @@ func make_move(from: int, to: int, promo: int = 0) -> bool:
 	for m in legal_moves_from(from):
 		if m["to"] == to and m["promo"] == promo:
 			_apply_unchecked(m)
-			_count_move()
 			return true
 	return false
 
-var btm: bool = true
-func _count_move():
-	if turn == WHITE: 
-		white_total_moves += 1
-		if btm == true:
-			print("Black: 1")
-			btm = false
-		else:
-			print("Black: ", black_total_moves - 1)
-	
-	if turn == BLACK:
-		black_total_moves += 1
-		print("White: ", white_total_moves)
 
 func san(from: int, to: int, promo: int = 0) -> String:
 	var piece: int = board[from]
@@ -354,6 +340,64 @@ func san(from: int, to: int, promo: int = 0) -> String:
 	s += files[to % 8] + str(8 - to / 8)
 	if promo != 0:
 		s += "=" + letters[promo]
+	return s
+
+
+func move_from_san(token: String) -> Dictionary:
+	var t := token.replace("+", "").replace("#", "").replace("!", "").replace("?", "").replace("0", "O").replace("=", "")
+	for m in all_legal_moves():
+		if san(m["from"], m["to"], m["promo"]).replace("=", "") == t:
+			return m
+	return {}
+
+
+static func from_fen(fen: String) -> ChessState:
+	var parts := fen.strip_edges().split(" ", false)
+	if parts.size() < 2:
+		return null
+	var rows := parts[0].split("/")
+	if rows.size() != 8:
+		return null
+	var types := {"p": PAWN, "n": KNIGHT, "b": BISHOP, "r": ROOK, "q": QUEEN, "k": KING}
+	var s := ChessState.new()
+	s.board.fill(EMPTY)
+	var kings := [0, 0]
+	for r in 8:
+		var c := 0
+		for ch in rows[r]:
+			if ch.is_valid_int():
+				c += int(ch)
+				continue
+			var t: int = types.get(ch.to_lower(), 0)
+			if t == 0 or c > 7:
+				return null
+			if t == PAWN and (r == 0 or r == 7):
+				return null
+			var color := WHITE if ch == ch.to_upper() else BLACK
+			if t == KING:
+				kings[0 if color == WHITE else 1] += 1
+			s.board[r * 8 + c] = t * color
+			c += 1
+		if c != 8:
+			return null
+	if kings != [1, 1] or parts[1] not in ["w", "b"]:
+		return null
+	s.turn = WHITE if parts[1] == "w" else BLACK
+	var cast: String = parts[2] if parts.size() > 2 else "-"
+	s.castling = [cast.contains("K") and s.board[60] == KING and s.board[63] == ROOK,
+		cast.contains("Q") and s.board[60] == KING and s.board[56] == ROOK,
+		cast.contains("k") and s.board[4] == -KING and s.board[7] == -ROOK,
+		cast.contains("q") and s.board[4] == -KING and s.board[0] == -ROOK]
+	s.ep_square = -1
+	if parts.size() > 3 and parts[3].length() == 2:
+		var col: int = parts[3].unicode_at(0) - 97
+		var row: int = 8 - int(parts[3][1])
+		if col >= 0 and col < 8 and row >= 0 and row < 8:
+			s.ep_square = row * 8 + col
+	s.halfmove_clock = int(parts[4]) if parts.size() > 4 else 0
+	s.fullmove = maxi(int(parts[5]), 1) if parts.size() > 5 else 1
+	if s.in_check(-s.turn):
+		return null
 	return s
 
 

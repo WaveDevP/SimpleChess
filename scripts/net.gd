@@ -26,25 +26,33 @@ static func url_room() -> String:
 	return r if r.length() == 5 else ""
 
 
+static func ask(message: String) -> String:
+	if not OS.has_feature("web"):
+		return DisplayServer.clipboard_get()
+	return str(JavaScriptBridge.eval("window.prompt(%s, '') || ''" % JSON.stringify(message)))
+
+
+static func copy_text(text: String) -> void:
+	if not OS.has_feature("web"):
+		DisplayServer.clipboard_set(text)
+		return
+	JavaScriptBridge.eval("""
+		(function (t) {
+			function fallback() { window.prompt('Copy this text:', t); }
+			if (navigator.clipboard && navigator.clipboard.writeText) {
+				navigator.clipboard.writeText(t).catch(fallback);
+			} else { fallback(); }
+		})(%s)
+	""" % JSON.stringify(text))
+
+
 static func copy_invite(code: String) -> void:
 	if not OS.has_feature("web"):
 		return
 	var text := code
 	if not in_frame():
 		text = str(JavaScriptBridge.eval("location.origin + location.pathname")) + "?room=" + code
-	JavaScriptBridge.eval("""
-		(function (t) {
-			function fallback() {
-				var a = document.createElement('textarea');
-				a.value = t; document.body.appendChild(a); a.select();
-				try { document.execCommand('copy'); } catch (e) {}
-				document.body.removeChild(a);
-			}
-			if (navigator.clipboard && navigator.clipboard.writeText) {
-				navigator.clipboard.writeText(t).catch(fallback);
-			} else { fallback(); }
-		})(%s)
-	""" % JSON.stringify(text))
+	copy_text(text)
 
 
 static func make_code() -> String:

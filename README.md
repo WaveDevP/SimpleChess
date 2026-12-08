@@ -5,6 +5,9 @@ A 2D chess game made with Godot 4 (GDScript).
 - Full rules: legal moves, check/checkmate/stalemate, castling, en passant, promotion
 - Two players (hotseat), online play with a room code, and play against a bot (Stockfish)
 - Sandbox mode: edit the position, win-probability bar, best-move hint, arrows and marks
+- Move list with undo, chess clocks, captured pieces, invite links
+- Save/load, FEN and PGN export/import, post-game review (flags inaccuracies, mistakes, blunders)
+- Touch friendly: all actions are reachable from the Tools button
 - Runs in the browser (web export) and on desktop
 
 ## Build for the web
