@@ -15,6 +15,38 @@ static func debug() -> String:
 	return "Peer is " + str(JavaScriptBridge.eval("typeof Peer"))
 
 
+static func in_frame() -> bool:
+	return OS.has_feature("web") and str(JavaScriptBridge.eval("window.self !== window.top")) == "true"
+
+
+static func url_room() -> String:
+	if not OS.has_feature("web"):
+		return ""
+	var r := str(JavaScriptBridge.eval("new URLSearchParams(location.search).get('room') || ''")).to_upper()
+	return r if r.length() == 5 else ""
+
+
+static func copy_invite(code: String) -> void:
+	if not OS.has_feature("web"):
+		return
+	var text := code
+	if not in_frame():
+		text = str(JavaScriptBridge.eval("location.origin + location.pathname")) + "?room=" + code
+	JavaScriptBridge.eval("""
+		(function (t) {
+			function fallback() {
+				var a = document.createElement('textarea');
+				a.value = t; document.body.appendChild(a); a.select();
+				try { document.execCommand('copy'); } catch (e) {}
+				document.body.removeChild(a);
+			}
+			if (navigator.clipboard && navigator.clipboard.writeText) {
+				navigator.clipboard.writeText(t).catch(fallback);
+			} else { fallback(); }
+		})(%s)
+	""" % JSON.stringify(text))
+
+
 static func make_code() -> String:
 	var code := ""
 	for i in 5:

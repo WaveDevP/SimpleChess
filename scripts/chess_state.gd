@@ -12,7 +12,7 @@ const KING := 6
 const WHITE := 1
 const BLACK := -1
 
-enum Status { PLAYING, CHECK, CHECKMATE, STALEMATE, DRAW_50, DRAW_MATERIAL }
+enum Status { PLAYING, CHECK, CHECKMATE, STALEMATE, DRAW_50, DRAW_MATERIAL, TIMEOUT }
 
 const KNIGHT_STEPS := [[-2, -1], [-2, 1], [-1, -2], [-1, 2], [1, -2], [1, 2], [2, -1], [2, 1]]
 const KING_STEPS := [[-1, -1], [-1, 0], [-1, 1], [0, -1], [0, 1], [1, -1], [1, 0], [1, 1]]
@@ -310,6 +310,52 @@ func _count_move():
 	if turn == BLACK:
 		black_total_moves += 1
 		print("White: ", white_total_moves)
+
+func san(from: int, to: int, promo: int = 0) -> String:
+	var piece: int = board[from]
+	var type := absi(piece)
+	var kind := ""
+	for m in legal_moves_from(from):
+		if m["to"] == to and m["promo"] == promo:
+			kind = m["kind"]
+	if kind == "castle_k":
+		return "O-O"
+	if kind == "castle_q":
+		return "O-O-O"
+	var capture: bool = board[to] != EMPTY or kind == "ep"
+	var files := "abcdefgh"
+	var letters := {KNIGHT: "N", BISHOP: "B", ROOK: "R", QUEEN: "Q", KING: "K"}
+	var s := ""
+	if type == PAWN:
+		if capture:
+			s += files[from % 8]
+	else:
+		s += letters[type]
+		var same_file := false
+		var same_rank := false
+		var ambiguous := false
+		for i in 64:
+			if i == from or board[i] != piece:
+				continue
+			for m in legal_moves_from(i):
+				if m["to"] == to:
+					ambiguous = true
+					same_file = same_file or i % 8 == from % 8
+					same_rank = same_rank or i / 8 == from / 8
+		if ambiguous:
+			if not same_file:
+				s += files[from % 8]
+			elif not same_rank:
+				s += str(8 - from / 8)
+			else:
+				s += files[from % 8] + str(8 - from / 8)
+	if capture:
+		s += "x"
+	s += files[to % 8] + str(8 - to / 8)
+	if promo != 0:
+		s += "=" + letters[promo]
+	return s
+
 
 func is_promotion(from: int, to: int) -> bool:
 	for m in legal_moves_from(from):

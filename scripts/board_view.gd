@@ -67,6 +67,12 @@ const MENU := [
 	{"label": "Sandbox (move freely)", "depth": -1, "sandbox": true},
 	{"label": "Play online", "depth": -1, "online": true},
 ]
+const CLOCKS := [[0, 0, "Off"], [180, 2, "3+2"], [300, 0, "5+0"], [600, 0, "10+0"], [900, 10, "15+10"]]
+var clock_idx := 0
+var clock_inc := 0
+var time_left := {1: 0.0, -1: 0.0}
+var history: Array = []
+var invite_copied := false
 var online := false  
 var my_color := ChessState.WHITE
 var flipped := false  
@@ -125,7 +131,20 @@ func _draw_piece(type: int, color: int, rect: Rect2) -> void:
 	draw_texture_rect_region(SHEET, dst, src)
 
 func _menu_rect(i: int) -> Rect2:
-	return Rect2(Vector2(160, 270 + i * 68), Vector2(400, 56))
+	return Rect2(Vector2(160, 270 + i * 56), Vector2(400, 48))
+
+
+func _game_over() -> bool:
+	return status not in [ChessState.Status.PLAYING, ChessState.Status.CHECK]
+
+
+func _clock_on() -> bool:
+	return time_left[1] > 0.0 or time_left[-1] > 0.0
+
+
+func _fmt_time(t: float) -> String:
+	var s := int(ceilf(maxf(t, 0.0)))
+	return "%d:%02d" % [s / 60, s % 60]
 
 
 func _bot_turn() -> bool:
@@ -133,8 +152,7 @@ func _bot_turn() -> bool:
 
 
 func _maybe_bot_move() -> void:
-	if inspector or not _bot_turn() or status in [ChessState.Status.CHECKMATE, ChessState.Status.STALEMATE,
-			ChessState.Status.DRAW_50, ChessState.Status.DRAW_MATERIAL]:
+	if inspector or not _bot_turn() or _game_over():
 		return
 	bot_thinking = true
 	queue_redraw()
@@ -161,6 +179,13 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	focus_mode = Control.FOCUS_ALL
 	grab_focus()
+	var room := Net.url_room()
+	if room != "" and Net.available():
+		lobby = "join"
+		join_code = room
+		lobby_msg = "Connecting..."
+		Net.join(room)
+		set_process(true)
 
 
 func _square_rect(sq: int) -> Rect2:
@@ -230,6 +255,8 @@ func _gui_input(event: InputEvent) -> void:
 			inspector = false
 			in_menu = true
 			queue_redraw()
+		elif event.keycode == KEY_U or event.keycode == KEY_BACKSPACE:
+			_undo()
 		elif event.keycode == KEY_I and sandbox:
 			_set_inspector(not inspector)
 		elif event.keycode == KEY_H and sandbox:
@@ -257,6 +284,10 @@ func _gui_input(event: InputEvent) -> void:
 		if _menu_rect(MENU.size()).has_point(pos):
 			show_hint = not show_hint
 			queue_redraw()
+		if _menu_rect(MENU.size() + 1).has_point(pos):
+			clock_idx = (clock_idx + 1) % CLOCKS.size()
+			queue_redraw()
+			return
 		for i in MENU.size():
 			if _menu_rect(i).has_point(pos):
 				if MENU[i].get("online", false):
@@ -282,8 +313,7 @@ func _gui_input(event: InputEvent) -> void:
 		pending_promo = {}
 		queue_redraw()
 		return
-	if status in [ChessState.Status.CHECKMATE, ChessState.Status.STALEMATE,
-			ChessState.Status.DRAW_50, ChessState.Status.DRAW_MATERIAL]:
+	if _game_over():
 		return
 	var sq := _pos_to_square(pos)
 	if sq < 0:
@@ -421,11 +451,20 @@ func _start_slide(from: int, to: int) -> void:
 	set_process(true)
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if online or lobby == "host" or lobby == "join":
 		_poll_net()
+	if not in_menu and not inspector and _clock_on() and not history.is_empty() and not _game_over():
+		time_left[state.turn] -= delta
+		if time_left[state.turn] <= 0.0:
+			time_left[state.turn] = 0.0
+			status = ChessState.Status.TIMEOUT
+			bot_thinking = false
+			pending_promo = {}
+			_clear_selection()
+		queue_redraw()
 	if slide_to < 0:
-		if not online and lobby == "":
+		if not online and lobby == "" and not _clock_on():
 			set_process(false)
 		return
 	if (Time.get_ticks_msec() - slide_start) / 1000.0 >= SLIDE_TIME:
@@ -440,6 +479,7 @@ func _set_inspector(on: bool) -> void:
 	pending_promo = {}
 	_clear_selection()
 	if on:
+		history = []
 		_inspector_changed()
 	else:
 		status = state.get_status()
@@ -585,13 +625,25 @@ func _clear_selection() -> void:
 
 
 func _finish_move(from: int, to: int, promo: int, slide: bool = true, remote: bool = false) -> void:
+	if status == ChessState.Status.TIMEOUT:
+		return
+	var mover := state.turn
+	var before := state.clone()
+	var san_text := state.san(from, to, promo)
 	var moved := state.make_move(from, to, promo)
 	if moved:
 		if online and not remote:
 			Net.send({"t": "move", "from": from, "to": to, "promo": promo})
 		_clear_annotations()
-		last_move = [from, to]
 		status = state.get_status()
+		if status == ChessState.Status.CHECKMATE:
+			san_text += "#"
+		elif status == ChessState.Status.CHECK:
+			san_text += "+"
+		history.append({"state": before, "last": last_move.duplicate(), "san": san_text, "time": time_left.duplicate()})
+		if _clock_on():
+			time_left[mover] += clock_inc
+		last_move = [from, to]
 	_clear_selection()
 	_refresh_hint()
 	if moved and slide:
@@ -600,16 +652,57 @@ func _finish_move(from: int, to: int, promo: int, slide: bool = true, remote: bo
 		_maybe_bot_move()
 
 
+func _undo() -> void:
+	if online or inspector or bot_thinking or history.is_empty():
+		return
+	var entry: Dictionary = history.pop_back()
+	if bot_depth >= 0 and entry["state"].turn == ChessState.BLACK and not history.is_empty():
+		entry = history.pop_back()
+	state = entry["state"]
+	last_move = entry["last"]
+	time_left = entry["time"]
+	status = state.get_status()
+	slide_to = -1
+	pending_promo = {}
+	_clear_annotations()
+	_clear_selection()
+	_refresh_hint()
+	queue_redraw()
+
+
+func _move_list_text() -> String:
+	var tokens: Array = []
+	var total := 0
+	var i := history.size() - 1
+	while i >= 0 and total < 80:
+		var tok: String = history[i]["san"]
+		if i % 2 == 0:
+			tok = "%d. %s" % [i / 2 + 1, tok]
+		tokens.push_front(tok)
+		total += tok.length() + 1
+		i -= 1
+	var first := i + 1
+	if first % 2 == 1 and not tokens.is_empty():
+		tokens[0] = "%d... %s" % [first / 2 + 1, tokens[0]]
+	return ("... " if i >= 0 else "") + " ".join(tokens)
+
+
 func _restart() -> void:
 	bot_thinking = false
 	state.reset()
 	status = ChessState.Status.PLAYING
 	last_move = []
+	history = []
+	var c: Array = CLOCKS[0] if sandbox else CLOCKS[clock_idx]
+	time_left = {1: float(c[0]), -1: float(c[0])}
+	clock_inc = c[1]
 	slide_to = -1
 	_clear_annotations()
 	pending_promo = {}
 	_clear_selection()
 	_refresh_hint()
+	if _clock_on():
+		set_process(true)
 	queue_redraw()
 
 
@@ -648,7 +741,10 @@ func _poll_net() -> void:
 		queue_redraw()
 	if lobby == "host" or lobby == "join":
 		if st == "connected":
-			_start_online(lobby == "host")
+			var as_host := lobby == "host"
+			_start_online(as_host)
+			if as_host:
+				Net.send({"t": "start", "clock": clock_idx})
 		elif st == "error":
 			var e := Net.error_text()
 			lobby_msg = "Room not found." if e == "peer-unavailable" else "Connection failed: " + e
@@ -662,8 +758,7 @@ func _poll_net() -> void:
 func _on_net_message(m: Dictionary) -> void:
 	match m.get("t", ""):
 		"move":
-			if state.turn == my_color or status in [ChessState.Status.CHECKMATE, ChessState.Status.STALEMATE,
-					ChessState.Status.DRAW_50, ChessState.Status.DRAW_MATERIAL]:
+			if state.turn == my_color or _game_over():
 				return
 			var from := int(m.get("from", -1))
 			var to := int(m.get("to", -1))
@@ -673,8 +768,15 @@ func _on_net_message(m: Dictionary) -> void:
 				if lm["to"] == to:
 					_finish_move(from, to, int(m.get("promo", 0)), true, true)
 					break
+		"start":
+			clock_idx = clampi(int(m.get("clock", 0)), 0, CLOCKS.size() - 1)
+			_restart()
 		"restart":
 			_restart()
+
+
+func _copy_rect() -> Rect2:
+	return Rect2(Vector2(160, 570), Vector2(400, 48))
 
 
 func _back_rect() -> Rect2:
@@ -686,11 +788,17 @@ func _lobby_click(pos: Vector2) -> void:
 		_leave_online()
 		queue_redraw()
 		return
+	if lobby == "host" and _copy_rect().has_point(pos):
+		Net.copy_invite(join_code)
+		invite_copied = true
+		queue_redraw()
+		return
 	if lobby != "choose" or not Net.available():
 		return
 	if _menu_rect(0).has_point(pos):
 		lobby = "host"
 		lobby_msg = ""
+		invite_copied = false
 		join_code = Net.make_code()
 		Net.host(join_code)
 		set_process(true)
@@ -741,6 +849,10 @@ func _draw_lobby() -> void:
 			if lobby_msg == "":
 				draw_string(font, Vector2(0, 510), "Waiting for opponent...", HORIZONTAL_ALIGNMENT_CENTER,
 					size.x, 20, Color.WHITE)
+			draw_string(font, Vector2(0, 548), "Clock: " + CLOCKS[clock_idx][2], HORIZONTAL_ALIGNMENT_CENTER,
+				size.x, 18, grey)
+			_draw_button(_copy_rect(), "Copied!" if invite_copied else ("Copy room code" if Net.in_frame()
+				else "Copy invite link"), Color("2d4a66"), Color("3a5f7f"), 22)
 		"join":
 			draw_string(font, Vector2(0, 340), "Enter the room code", HORIZONTAL_ALIGNMENT_CENTER, size.x, 24, grey)
 			var shown := join_code + ("_" if join_code.length() < 5 else "")
@@ -764,8 +876,10 @@ func _draw_menu() -> void:
 		_draw_button(_menu_rect(i), MENU[i]["label"], Color("46662d"), Color("5b7f3a"), 26)
 	_draw_button(_menu_rect(MENU.size()), "Sandbox best move: " + ("ON" if show_hint else "OFF"),
 		Color("2d4a66"), Color("3a5f7f"), 24)
-	draw_string(font, Vector2(0, 790), "Against the bot you play White.", HORIZONTAL_ALIGNMENT_CENTER,
-		size.x, 18, Color(0.7, 0.7, 0.7))
+	_draw_button(_menu_rect(MENU.size() + 1), "Clock: " + CLOCKS[clock_idx][2], Color("2d4a66"),
+		Color("3a5f7f"), 24)
+	draw_string(font, Vector2(0, 790), "Against the bot you play White. Clock is not used in sandbox.",
+		HORIZONTAL_ALIGNMENT_CENTER, size.x, 18, Color(0.7, 0.7, 0.7))
 
 
 func _draw() -> void:
@@ -854,6 +968,9 @@ func _draw_header() -> void:
 			text = "Draw (50-move rule)"
 		ChessState.Status.DRAW_MATERIAL:
 			text = "Draw (insufficient material)"
+		ChessState.Status.TIMEOUT:
+			text = "Time out! %s wins" % ("Black" if state.turn == ChessState.WHITE else "White")
+			color = Color(1, 0.85, 0.3)
 	var disc := PIECE_WHITE if state.turn == ChessState.WHITE else PIECE_BLACK
 	draw_circle(Vector2(64, 62), 16, disc)
 	draw_arc(Vector2(64, 62), 16, 0, TAU, 32, Color(0.7, 0.7, 0.7), 2.0)
@@ -868,7 +985,17 @@ func _draw_header() -> void:
 	if bot_thinking:
 		draw_string(font, Vector2(0, 72), "Bot thinking...", HORIZONTAL_ALIGNMENT_RIGHT, size.x - 40, 20,
 			Color(0.8, 0.8, 0.8))
-	draw_string(font, Vector2(40, 800), 	"Move: click or drag.  Right-click = mark, right-drag = arrow.  R restart, M menu, H hint, I play/pause.",
+	if _clock_on():
+		for c in [ChessState.WHITE, ChessState.BLACK]:
+			var active: bool = state.turn == c and not _game_over() and not history.is_empty()
+			var col := Color(1, 0.85, 0.3) if active else Color(0.7, 0.7, 0.7)
+			if time_left[c] < 20.0 and active:
+				col = Color(1, 0.45, 0.4)
+			var label := ("White " if c == ChessState.WHITE else "Black ") + _fmt_time(time_left[c])
+			var align := HORIZONTAL_ALIGNMENT_LEFT if c == ChessState.WHITE else HORIZONTAL_ALIGNMENT_RIGHT
+			draw_string(font, Vector2(40, 108), label, align, 640, 20, col)
+	draw_string(font, Vector2(40, 786), _move_list_text(), HORIZONTAL_ALIGNMENT_LEFT, 640, 15, Color(0.85, 0.85, 0.85))
+	draw_string(font, Vector2(40, 808), 	"Move: click or drag.  Right-click = mark, right-drag = arrow.  R restart, M menu, U undo, H hint, I play/pause.",
 			HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.7, 0.7, 0.7))
 
 
@@ -902,7 +1029,11 @@ func _draw_game_over() -> void:
 		return
 	var banner := Rect2(BOARD_ORIGIN + Vector2(0, CELL * 3.3), Vector2(CELL * 8, CELL * 1.4))
 	draw_rect(banner, Color(0, 0, 0, 0.7))
-	var text := "Checkmate!" if status == ChessState.Status.CHECKMATE else "Draw"
+	var text := "Draw"
+	if status == ChessState.Status.CHECKMATE:
+		text = "Checkmate!"
+	elif status == ChessState.Status.TIMEOUT:
+		text = "Time out!"
 	draw_string(font, banner.position + Vector2(0, 52), text,
 		HORIZONTAL_ALIGNMENT_CENTER, banner.size.x, 40, Color(1, 0.85, 0.3))
 	draw_string(font, banner.position + Vector2(0, 92), "Press R for a new game",
