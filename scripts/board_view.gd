@@ -71,9 +71,12 @@ const CLOCKS := [[0, 0, "Off"], [180, 2, "3+2"], [300, 0, "5+0"], [600, 0, "10+0
 var clock_idx := 0
 var clock_inc := 0
 var time_left := {1: 0.0, -1: 0.0}
-const SND_MOVE := preload("res://Sounds/Move.ogg")
-const SND_CAPTURE := preload("res://Sounds/Capture.ogg")
-const SND_CHECK := preload("res://Sounds/Check.ogg")
+const SND_MOVE := preload("res://Sounds/move-self.mp3")
+const SND_CAPTURE := preload("res://Sounds/capture.mp3")
+const SND_CHECK := preload("res://Sounds/move-check.mp3")
+const SND_MATE := preload("res://Sounds/mate.mp3")
+const SND_CASTLE := preload("res://Sounds/castle.mp3")
+const SND_PROMOTE := preload("res://Sounds/promote.mp3")
 var sound_on := true
 var player: AudioStreamPlayer
 var history: Array = []
@@ -664,6 +667,8 @@ func _finish_move(from: int, to: int, promo: int, slide: bool = true, remote: bo
 	var before := state.clone()
 	var was_capture: bool = state.board[to] != ChessState.EMPTY \
 			or (absi(state.board[from]) == ChessState.PAWN and from % 8 != to % 8)
+	var was_castle: bool = absi(state.board[from]) == ChessState.KING and absi(from % 8 - to % 8) == 2
+	var was_promo: bool = absi(state.board[from]) == ChessState.PAWN and (to < 8 or to >= 56)
 	var san_text := state.san(from, to, promo)
 	var moved := state.make_move(from, to, promo)
 	if moved:
@@ -682,8 +687,14 @@ func _finish_move(from: int, to: int, promo: int, slide: bool = true, remote: bo
 		last_move = [from, to]
 		if not replaying:
 			var snd := SND_MOVE
-			if status in [ChessState.Status.CHECK, ChessState.Status.CHECKMATE]:
+			if status == ChessState.Status.CHECKMATE:
+				snd = SND_MATE
+			elif status == ChessState.Status.CHECK:
 				snd = SND_CHECK
+			elif was_promo:
+				snd = SND_PROMOTE
+			elif was_castle:
+				snd = SND_CASTLE
 			elif was_capture:
 				snd = SND_CAPTURE
 			_play_sound(snd)
