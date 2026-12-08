@@ -4,10 +4,8 @@
 
 [node name="Main" type="Control" unique_id=1580363244]
 layout_mode = 3
-anchor_right = 1.164
-anchor_bottom = 1.164
-offset_right = -0.08001709
-offset_bottom = -0.09118652
+anchor_right = 1.0
+anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 script = ExtResource("1")

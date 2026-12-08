@@ -261,7 +261,7 @@ func _gui_input(event: InputEvent) -> void:
 			if _menu_rect(i).has_point(pos):
 				if MENU[i].get("online", false):
 					lobby = "choose"
-					lobby_msg = "" if Net.available() else "Online play is only available in the web version."
+					lobby_msg = "" if Net.available() else "Online unavailable (" + Net.debug() + ")"
 					queue_redraw()
 					return
 				bot_depth = MENU[i]["depth"]

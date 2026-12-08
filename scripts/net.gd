@@ -6,7 +6,13 @@ const PREFIX := "gdchess-"
 
 
 static func available() -> bool:
-	return OS.has_feature("web") and JavaScriptBridge.eval("typeof Peer !== 'undefined'") == true
+	return OS.has_feature("web") and str(JavaScriptBridge.eval("typeof Peer")) == "function"
+
+
+static func debug() -> String:
+	if not OS.has_feature("web"):
+		return "not the web version"
+	return "Peer is " + str(JavaScriptBridge.eval("typeof Peer"))
 
 
 static func make_code() -> String:
