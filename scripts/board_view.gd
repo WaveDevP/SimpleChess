@@ -677,8 +677,12 @@ func _on_net_message(m: Dictionary) -> void:
 			_restart()
 
 
+func _back_rect() -> Rect2:
+	return Rect2(Vector2(160, 640), Vector2(400, 56))
+
+
 func _lobby_click(pos: Vector2) -> void:
-	if _menu_rect(2).has_point(pos):
+	if _back_rect().has_point(pos):
 		_leave_online()
 		queue_redraw()
 		return
@@ -746,7 +750,7 @@ func _draw_lobby() -> void:
 	if lobby_msg != "":
 		draw_string(font, Vector2(0, 560 if lobby != "choose" else 450), lobby_msg, HORIZONTAL_ALIGNMENT_CENTER,
 			size.x, 20, Color(1, 0.6, 0.5))
-	_draw_button(_menu_rect(2), "Back", Color("5a3a3a"), Color("7a4a4a"))
+	_draw_button(_back_rect(), "Back", Color("5a3a3a"), Color("7a4a4a"))
 
 
 func _draw_menu() -> void:
